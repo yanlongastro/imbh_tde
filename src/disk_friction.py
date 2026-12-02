@@ -684,8 +684,8 @@ def Flc_imf(imf, Mbh=1e3*c.msun, nbin=50, lambda_disk=1, mass_weighted=False,
         binary_mass_in_solar is not None and binary_seperation_in_solar is not None
     ) else 1.0
 
-    res = 0.
-    res_f = 0.
+    imfed_lc_flux_per_energy = 0.
+    imfed_lc_flux = 0.
     imf_norm = 0.
     masses = mass_bins.tolist() if imf is not None else []
     dF_dm = np.empty(n_mass_bins, dtype=float) if imf is not None else []
@@ -718,14 +718,14 @@ def Flc_imf(imf, Mbh=1e3*c.msun, nbin=50, lambda_disk=1, mass_weighted=False,
         ) * s.n.c.pc
 
         if not full_loss_cone:
-            # OPT: compute r_lc_disk on alist once; reuse for both dr and drf
+            # OPT: compute r_lc_disk on alist once; reuse for both lc_flux_per_energy and lc_flux
             rlcd_alist = r_lc_disk(alist, s, s.rs, s.ms, tdisk, tidal_capture)
             rg = 2 * c.G * s.Mbh / (c.c**2)
             rt_eff = rt  # already scaled by binary_seperation_in_solar above
             # vectorised equivalent of _r_lc_mixed_scalar: max(rd, rt, rg) per point
             rlcd = np.maximum(np.maximum(rlcd_alist, rt_eff), rg)
 
-            dr = flux_lc_mixed(s.n.E(alist), s, rlcd, tde=tde)
+            lc_flux_per_energy = flux_lc_mixed(s.n.E(alist), s, rlcd, tde=tde)
 
             # OPT: build the Simpson sma grid and interpolate rlcd_disk onto it
             # instead of solving brentq 101 more times over the same sma range.
@@ -742,7 +742,7 @@ def Flc_imf(imf, Mbh=1e3*c.msun, nbin=50, lambda_disk=1, mass_weighted=False,
                     np.log(alist),
                     np.log(rlcd_alist),
                 ))
-                drf = simpson_integrate_flux_lc_mixed(
+                lc_flux = simpson_integrate_flux_lc_mixed(
                     E_min_s, E_max_s, s, rt,
                     tdisk=tdisk,
                     tidal_capture=tidal_capture,
@@ -751,30 +751,30 @@ def Flc_imf(imf, Mbh=1e3*c.msun, nbin=50, lambda_disk=1, mass_weighted=False,
                     precomputed_rlcd=rlcd_simpson,  # OPT: skip brentq inside
                 ) * s.n.c.yr
             else:
-                drf = 0.0
+                lc_flux = 0.0
 
-            drf = max(drf, 0)
+            lc_flux = max(lc_flux, 0)
         else:
-            dr = s.n.flux_flc(s.n.E(alist), rt)
-            drf = 0
+            lc_flux_per_energy = s.n.flux_flc(s.n.E(alist), rt)
+            lc_flux = 0
 
         if imf is not None:
             imf_frac = imf_fracs[i]
-            dr *= imf_frac
-            drf *= imf_frac
+            lc_flux_per_energy *= imf_frac
+            lc_flux *= imf_frac
             imf_norm += imf_frac
         if mass_weighted:
-            dr *= m
-            drf *= m
-            dr *= binary_mass_factor
-            drf *= binary_mass_factor
-        res += dr
-        res_f += drf
+            lc_flux_per_energy *= m
+            lc_flux *= m
+            lc_flux_per_energy *= binary_mass_factor
+            lc_flux *= binary_mass_factor
+        imfed_lc_flux_per_energy += lc_flux_per_energy
+        imfed_lc_flux += lc_flux
         if imf is not None:
-            dF_dm[i] = drf / (m_list[i+1] - m_list[i])
+            dF_dm[i] = lc_flux / (m_list[i+1] - m_list[i])
 
     if imf is not None:
-        res /= imf_norm
-        res_f /= imf_norm
+        imfed_lc_flux_per_energy /= imf_norm
+        imfed_lc_flux /= imf_norm
         dF_dm = dF_dm.tolist()
-    return alist, res, res_f, s, masses, dF_dm
+    return np.array(alist), np.array(imfed_lc_flux_per_energy), imfed_lc_flux, s, np.array(masses), np.array(dF_dm)
